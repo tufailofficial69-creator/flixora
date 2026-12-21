@@ -1,0 +1,64 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Build both apps
+        env:
+          SITE: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+          APK: https://github.com/${{ github.repository }}/releases/latest/download/flixora.apk
+        run: |
+          unzip -o "$(ls flixora-v*.zip | sort -V | tail -1)"
+          build() {
+            rm -rf b; mkdir -p b/www
+            cp index.html app.js owner.js more.js config.js manifest.json icon.png b/www/
+            printf "\nconst SHARE_URL='%s';\nconst APK_URL='%s';\n%s\n" "$SITE" "$APK" "$4" >> b/www/config.js
+            cd b
+            npm init -y
+            npm install @capacitor/core@6.1.2 @capacitor/cli@6.1.2 @capacitor/android@6.1.2 @capacitor/app@6.0.1 @capacitor/browser@6.0.2 @capacitor/share@6.0.2
+            npx cap init "$1" "$2" --web-dir www
+            npx cap add android
+            res=android/app/src/main/res
+            rm -rf $res/mipmap-anydpi-v26
+            for f in $res/mipmap-*/ic_launcher*.png; do cp ../icon.png "$f"; done
+            for f in $res/drawable*/splash.png; do convert ../icon.png -resize 400x400 -background '#02030a' -gravity center -extent 1080x1920 "$f"; done
+            if [ "$2" = com.dhara.app ]; then sed -i 's#</intent-filter>#</intent-filter><intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="com.dhara.app"/></intent-filter>#' android/app/src/main/AndroidManifest.xml; fi
+            (cd android && chmod +x gradlew && ./gradlew assembleDebug)
+            cp android/app/build/outputs/apk/debug/app-debug.apk "../$3"
+            cd ..
+          }
+          build "Flixora Owner" com.flixora.owner flixora-owner.apk "const OWNER_APP=true;"
+          build Flixora com.dhara.app flixora.apk ""
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flixora-apk
+          path: |
+            flixora.apk
+            flixora-owner.apk
+      - name: Public download link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v${{ github.run_number }}-${{ github.run_attempt }}" flixora.apk --title FLIXORA --latest
+      - uses: actions/upload-pages-artifact@v3
+        continue-on-error: true
+        with:
+          path: b/www
+      - uses: actions/deploy-pages@v4
+        continue-on-error: true
